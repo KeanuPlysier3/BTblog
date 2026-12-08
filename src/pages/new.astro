@@ -128,6 +128,26 @@ const branch = import.meta.env.PUBLIC_GITHUB_BRANCH ?? "main";
         const headers = { Authorization: `Bearer ${token}`, Accept: "application/vnd.github+json" };
         const postBody = String(data.get("body"));
 
+        // Every image linked in the text must either be picked in this session or already be in the repo.
+        // Picked images only live in memory, so a reload keeps the links but loses the files —
+        // publishing then would break the whole site build.
+        const linked = [...postBody.matchAll(/\.\.\/\.\.\/assets\/blog\/([^\s)]+)/g)].map((m) => m[1]);
+        const missing: string[] = [];
+        for (const name of new Set(linked)) {
+            if (pendingImages.has(name)) continue;
+            const check = await fetch(
+                `https://api.github.com/repos/${repo}/contents/src/assets/blog/${name}?ref=${encodeURIComponent(form.dataset.branch ?? "")}`,
+                { headers, cache: "no-store" },
+            );
+            if (check.status === 404) missing.push(name);
+        }
+        if (missing.length) {
+            return show(
+                `These images are linked in the post but no longer attached (did the page reload?). Remove the links and pick the images again: ${missing.join(", ")}`,
+                true,
+            );
+        }
+
         // Upload images first so a failed upload never leaves a post with broken images.
         // Only images still referenced in the text are sent.
         for (const [name, blob] of pendingImages) {
